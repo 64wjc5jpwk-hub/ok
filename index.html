@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>爸爸生日快乐 (3D粒子终极版)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; }
+        #canvas-container { width: 100vw; height: 100vh; }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #ff69b4; font-family: sans-serif; font-size: 20px; pointer-events: none;
+        }
+        #prompt {
+            position: absolute; bottom: 15%; left: 0; width: 100%;
+            text-align: center; color: rgba(255,255,255,0.7);
+            font-family: sans-serif; font-size: 16px; pointer-events: none;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
+    </style>
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="loading">正在构建3D蛋糕...</div>
+    <div id="prompt">👆 点击屏幕吹灭蜡烛 👆</div>
+    <div id="canvas-container"></div>
+
+    <script>
+        // --- 核心变量 ---
+        let scene, camera, renderer, particles;
+        let isExploding = false;
+        let animationId;
+        const container = document.getElementById('canvas-container');
+        
+        // 粒子数据
+        const particleGeometry = new THREE.BufferGeometry();
+        const positions = [];
+        const colors = [];
+        const velocities = []; // 爆炸速度
+        const originalPositions = []; // 记录初始位置用于复原(可选) or 文字目标
+
+        // --- 初始化场景 ---
+        function init() {
+            scene = new THREE.Scene();
+            // 添加一点雾效，增加深邃感
+            scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 25;
+            camera.position.y = 10;
+            camera.lookAt(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            createCakeParticles();
+            
+            // 移除加载文字
+            document.getElementById('loading').style.display = 'none';
+
+            // 事件监听
+            window.addEventListener('resize', onWindowResize, false);
+            document.addEventListener('click', explode);
+            document.addEventListener('touchstart', explode, {passive: false});
+            
+            animate();
+        }
+
+        // --- 创建标准的蛋糕粒子 ---
+        function createCakeParticles() {
+            const cakeColor = new THREE.Color(0xFF69B4); // 粉色蛋糕
+            const creamColor = new THREE.Color(0xFFFFF0); // 奶油色
+            const candleColor = new THREE.Color(0xFF4500); // 蜡烛红
+            const flameColor = new THREE.Color(0xFFD700); // 火焰金
+
+            // 辅助函数：在一个圆柱体表面生成点
+            function addCylinderParticles(radius, height, yPos, count, colorObj) {
+                for (let i = 0; i < count; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const r = Math.sqrt(Math.random()) * radius; // 均匀分布在圆内
+                    const y = yPos + (Math.random() - 0.5) * height;
+                    const x = Math.cos(angle) * r;
+                    const z = Math.sin(angle) * r;
+
+                    positions.push(x, y, z);
+                    originalPositions.push(x, y, z); // 记录目标
+                    colors.push(colorObj.r, colorObj.g, colorObj.b);
+                    
+                    // 预设爆炸速度 (向外)
+                    velocities.push(
+                        (Math.random()-0.5) * 0.5 + x * 0.05, 
+                        (Math.random()-0.5) * 0.5 + y * 0.05 + 0.2, // 稍微向上炸
+                        (Math.random()-0.5) * 0.5 + z * 0.05
+                    );
+                }
+            }
+
+            // 1. 底层蛋糕
+            addCylinderParticles(8, 3, -4, 4000, cakeColor);
+            // 2. 中层蛋糕
+            addCylinderParticles(6, 3, -1, 3000, cakeColor);
+            // 3. 顶层蛋糕
+            addCylinderParticles(4, 3, 2, 2000, cakeColor);
+            
+            // 4. 蜡烛
+            addCylinderParticles(0.4, 2, 4.5, 300, candleColor);
+            
+            // 5. 火焰 (球形分布)
+            for(let i=0; i<150; i++) {
+                const r = Math.random() * 0.8;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                const x = r * Math.sin(phi) * Math.cos(theta);
+                const y = 6.5 + r * Math.sin(phi) * Math.sin(theta);
+                const z = r * Math.cos(phi);
+                
+                positions.push(x, y, z);
+                colors.push(flameColor.r, flameColor.g, flameColor.b);
+                velocities.push((Math.random()-0.5), Math.random()*0.5, (Math.random()-0.5));
+            }
+
+            // 构建几何体
+            particleGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            particleGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+            // 材质
+            const material = new THREE.PointsMaterial({
+                size: 0.35, // 粒子大小
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.9,
+                sizeAttenuation: true // 远小近大
+            });
+
+            particles = new THREE.Points(particleGeometry, material);
+            scene.add(particles);
+        }
+
+        // --- 爆炸逻辑 ---
+        function explode(e) {
+            if(e.type === 'touchstart') e.preventDefault();
+            if(isExploding) return;
+            
+            isExploding = true;
+            document.getElementById('prompt').style.display = 'none';
+            
+            // 创建文字 Texture
+            setTimeout(createMessage, 2000); // 2秒后显示文字
+        }
+
+        // --- 渲染循环 ---
+        function animate() {
+            animationId = requestAnimationFrame(animate);
+
+            if (!isExploding) {
+                // 待机状态：旋转
+                particles.rotation.y += 0.005;
+            } else {
+                // 爆炸状态：更新位置
+                const posAttr = particleGeometry.attributes.position;
+                const count = posAttr.count;
+                
+                for(let i=0; i<count; i++) {
+                    // 更新 X
+                    posAttr.array[i*3] += velocities[i*3];
+                    // 更新 Y (加重力效果)
+                    velocities[i*3+1] -= 0.005; 
+                    posAttr.array[i*3+1] += velocities[i*3+1];
+                    // 更新 Z
+                    posAttr.array[i*3+2] += velocities[i*3+2];
+                }
+                posAttr.needsUpdate = true;
+                particles.rotation.y += 0.001; // 爆炸时慢速旋转
+                
+                // 慢慢淡出
+                if(particles.material.opacity > 0) {
+                    particles.material.opacity -= 0.002;
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- 创建最终文字 (HTML覆盖层，保证清晰度) ---
+        function createMessage() {
+            const div = document.createElement('div');
+            div.innerHTML = `
+                <h1 style="font-size:3rem; margin-bottom:20px; color:#FFD700; text-shadow:0 0 20px #FF4500;">
+                    爸爸<br>生日快乐
+                </h1>
+                <div style="font-size:1.2rem; color:white;">愿您健康长寿，天天开心！</div>
+                <button onclick="location.reload()" style="margin-top:30px; padding:10px 20px; background:rgba(255,255,255,0.2); border:1px solid white; color:white; border-radius:20px;">
+                    再来一次
+                </button>
+            `;
+            div.style.position = 'absolute';
+            div.style.top = '50%';
+            div.style.left = '50%';
+            div.style.transform = 'translate(-50%, -50%)';
+            div.style.textAlign = 'center';
+            div.style.fontFamily = 'sans-serif';
+            div.style.opacity = '0';
+            div.style.transition = 'opacity 2s';
+            document.body.appendChild(div);
+            
+            // 强制重绘后显示
+            requestAnimationFrame(() => div.style.opacity = '1');
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // 启动
+        init();
+
+    </script>
+</body>
+</html>
+
+
